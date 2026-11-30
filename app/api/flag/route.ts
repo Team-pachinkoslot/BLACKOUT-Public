@@ -22,6 +22,15 @@ export async function POST(request:NextRequest){
   const flags=JSON.parse(raw) as Record<Team,Record<string,string>>;
   const expected=flags?.[team]?.[String(stage)];
   if(typeof expected!=='string'||!expected)return NextResponse.json({error:'ステージの設定が未完了です'},{status:503});
+  console.log("GRIDLAB_FLAG_DIAGNOSTIC", {
+  team,
+  stage,
+  vercelEnv: process.env.VERCEL_ENV ?? "unknown",
+  expectedLength: expected.length,
+  submittedLength: flag.trim().length,
+  expectedHasWhitespace: expected !== expected.trim(),
+  matches: equalFlag(flag.trim(), expected)
+});
   if(!equalFlag(flag.trim(),expected))return NextResponse.json({correct:false});
   const {error}=await auth.admin.from('user_progress').upsert({user_id:auth.user.id,team,stage},{onConflict:'user_id,team,stage',ignoreDuplicates:true});
   if(error)throw error;
