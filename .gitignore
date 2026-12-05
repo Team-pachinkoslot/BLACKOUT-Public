@@ -1,0 +1,20 @@
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+.DS_Store
+.env*.local
+.local/
+
+node_modules/
+.next/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+
+# Private build artifact, traced into server functions only.
+.aqua/
+
+/node_modules/
