@@ -1,8 +1,9 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import { AquaPractice } from "@/components/aqua/aqua-practice";
 import { getScenarioMode } from "@/lib/aqua/scenarios/runtime.server";
 import { readTelemetry } from "@/lib/aqua/scenarios/telemetry.server";
 import "./aqua.css";
+import { AquaAuthGate } from "@/components/aqua/AquaAuthGate";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,7 +17,7 @@ export default async function AquaPage({ searchParams }: Props) {
   const initialTrack = query.track === "blue" || query.track === "results" ? query.track : "red";
   // The /aqua landing route begins the exercise immediately.
   return (
-    <div className="aqua-workspace aqua-gridlab-shell">
+    <AquaAuthGate><div className="aqua-workspace aqua-gridlab-shell">
       <AquaPractice
         initialTrack={initialTrack}
         autoStart={true}
@@ -25,6 +26,7 @@ export default async function AquaPage({ searchParams }: Props) {
         samples={readTelemetry()}
         recoverySamples={readTelemetry(true)}
       />
-    </div>
+    </div></AquaAuthGate>
   );
 }
+

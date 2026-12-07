@@ -2974,3 +2974,10 @@ table { font-variant-numeric: tabular-nums; }
   height: 1em;
   flex-shrink: 0;
 }
+
+/* 演習開始・FLAG判定の通知を固定表示しない */
+.aqua-workspace .practice-feedback {
+  position: static !important;
+  top: auto !important;
+  z-index: auto !important;
+}
