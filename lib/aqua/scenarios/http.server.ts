@@ -1,4 +1,5 @@
 import { ScenarioRuntimeError, LabError } from "./errors.server";
+import { getAquaUser } from "@/lib/aqua/auth.server";
 import { getScenarioMode, type StartedSession } from "./runtime.server";
 import type { SessionAccess, ReportFields } from "./session-types";
 import type { BlueActionCode } from "./aqua";
@@ -32,12 +33,14 @@ export function sessionAccess(request: Request, id?: string, slot: StateSlot = "
   if (id && id !== "current" && id !== match[1]) fail("SESSION_NOT_FOUND", "セッションが見つかりません。", 404);
   return { sessionId: match[1], token: match[2] };
 }
-function response(value: Record<string, unknown>, request: Request, status = 200, runtime?: SimulatorScenarioRuntime, starts: number[] = [], started?: StartedSession, slot: StateSlot = "normal") {
+function response(value: Record<string, unknown>, request: Request, status = 200, runtime?: SimulatorScenarioRuntime, starts: number[] = [], started?: StartedSession, slot: StateSlot = "normal", ownerUserId?: string) {
   const headers = new Headers(noStore);
   if (runtime) {
-    const snapshot = runtime.cloudSnapshot();
-    if (JSON.parse(snapshot).sessions.length === 1) {
-      const cloudState = encodeCloudState(snapshot);
+    const snapshot = JSON.parse(runtime.cloudSnapshot());
+    if (snapshot.sessions.length === 1) {
+      // Bind encrypted browser state to the verified Supabase user.
+      if (ownerUserId) snapshot.ownerUserId = ownerUserId;
+      const cloudState = encodeCloudState(JSON.stringify(snapshot));
       value = { ...value, cloudState };
       headers.append("Set-Cookie", checkpointCookie(cloudState, starts, new URL(request.url).protocol === "https:", slot));
     }
@@ -72,8 +75,14 @@ export async function handleSessionRequest(request: Request, id?: string, operat
   let runtime: SimulatorScenarioRuntime | undefined;
   let starts: number[] = [];
   let slot: StateSlot = "normal";
+  let authenticatedUserId = "";
   try {
     checkRequest(request, request.method !== "GET");
+    const user = await getAquaUser(request);
+    if (!user) {
+      return Response.json({ error: { code: "AUTHENTICATION_REQUIRED", message: "ログインが必要です。" } }, { status: 401, headers: noStore });
+    }
+    authenticatedUserId = user.id;
     const data = request.method === "POST" ? await body(request) : {};
     // 練習モードは別の Cookie・保存データで扱い、通常の進捗に影響させない。
     slot = data.slot === "practice" ? "practice" : "normal";
@@ -82,22 +91,26 @@ export async function handleSessionRequest(request: Request, id?: string, operat
       runtime = SimulatorScenarioRuntime.fromCloudSnapshot(undefined, starts);
       const started = await runtime.start(text(data.labId), slot);
       starts.push(Date.now());
-      return response({ session: started.session }, request, 201, runtime, starts, started, slot);
+      return response({ session: started.session }, request, 201, runtime, starts, started, slot, authenticatedUserId);
     }
     const access = sessionAccess(request, id, slot);
     const snapshot = restoreCloudState(request, data.cloudState, slot);
+    const owner = (JSON.parse(snapshot) as { ownerUserId?: string }).ownerUserId;
+    if (owner !== authenticatedUserId) {
+      fail("SESSION_OWNER_MISMATCH", "保存済みの演習は別のユーザーまたは旧形式のものです。新しい演習を開始してください。", 403);
+    }
     starts = recentStarts(request, slot);
     runtime = SimulatorScenarioRuntime.fromCloudSnapshot(snapshot, starts);
     const current = await runtime.getSession(access);
     if (current.exerciseMode !== slot) fail("INVALID_CLOUD_STATE", "演習データの種類が一致しません。新しい演習を開始してください。", 409);
-    const ok = (value: Record<string, unknown>) => response(value, request, 200, runtime, starts, undefined, slot);
+    const ok = (value: Record<string, unknown>) => response(value, request, 200, runtime, starts, undefined, slot, authenticatedUserId);
     if ((!operation && request.method === "GET") || (operation === "restore" && request.method === "POST")) return ok({ session: current });
     if (operation === "materials") return fail("COMMAND_REQUIRED", "教材はターミナルのコマンドで調査してください。", 409);
     if (operation === "commands") return ok(await runtime.executeCommand(access, text(data.stageId), text(data.command)));
     if (request.method !== "POST") return fail("NOT_FOUND", "操作が見つかりません。", 404);
     if (operation === "reset") {
       const started = await runtime.reset(access);
-      return response({ session: started.session }, request, 201, runtime, starts, started, slot);
+      return response({ session: started.session }, request, 201, runtime, starts, started, slot, authenticatedUserId);
     }
     if (operation === "flags") return ok({ session: await runtime.submitFlag(access, text(data.stageId), text(data.flag), evidenceFields(data.evidence)) });
     if (operation === "hints") {
@@ -121,7 +134,7 @@ export async function handleSessionRequest(request: Request, id?: string, operat
   } catch (error) {
     if (error instanceof LabError) {
       const maySave = ![401, 404, 410, 503].includes(error.status);
-      return response({ error: { code: error.code, message: error.message } }, request, error.status, maySave ? runtime : undefined, starts, undefined, slot);
+      return response({ error: { code: error.code, message: error.message } }, request, error.status, maySave ? runtime : undefined, starts, undefined, slot, authenticatedUserId);
     }
     return response({ error: { code: "INTERNAL_ERROR", message: "演習データを処理できませんでした。再読込してお試しください。" } }, request, 500);
   } finally { runtime?.dispose(); }

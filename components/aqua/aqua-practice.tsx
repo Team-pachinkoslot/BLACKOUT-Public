@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { CheckCircle2, Info, Lock, Play } from "lucide-react";
 import { aquaScenario } from "@/lib/aqua/scenarios/aqua";
 import { AquaTerminal } from "./aqua-terminal";
@@ -54,11 +55,21 @@ function savedState(slot: Slot): string | null {
 function clearSavedState(slot: Slot) {
   try { for (const k of [STORAGE_KEYS[slot], ...LEGACY_STORAGE_KEYS[slot]]) window.localStorage.removeItem(k); } catch { /* 保存領域が使えない場合は何もしない */ }
 }
+let aquaAuthClient: SupabaseClient | null = null;
+function getAquaAuthClient(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error("Supabaseの認証設定がありません。");
+  return aquaAuthClient ??= createClient(url, key);
+}
 async function api(path: string, payload: Record<string, unknown> = {}, slot: Slot = "normal"): Promise<ApiData> {
+  const { data: authData, error: authError } = await getAquaAuthClient().auth.getSession();
+  if (authError || !authData.session?.access_token) throw new Error("ログインしてから演習を開始してください。");
+
   const cloudState = savedState(slot);
   const response = await fetch(`/api/aqua/lab-sessions${path}`, {
     method: "POST", cache: "no-store", credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${authData.session.access_token}` },
     body: JSON.stringify({ ...payload, ...(slot === "practice" ? { slot } : {}), ...(cloudState ? { cloudState } : {}) }),
   });
   const data: ApiData = await response.json();
@@ -355,3 +366,4 @@ function BlueResults({ session }: { session: SessionView }) {
     </div>
   </>;
 }
+
