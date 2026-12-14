@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -64,28 +64,28 @@ function getAquaAuthClient(): SupabaseClient {
 }
 async function api(path: string, payload: Record<string, unknown> = {}, slot: Slot = "normal"): Promise<ApiData> {
   const { data: authData, error: authError } = await getAquaAuthClient().auth.getSession();
-  if (authError || !authData.session?.access_token) throw new Error("ログインしてから演習を開始してください。");
-
-  const cloudState = savedState(slot);
+  if (authError || !authData.session?.access_token) throw new Error("ICS Labにログインしてください。");
   const response = await fetch(`/api/aqua/lab-sessions${path}`, {
     method: "POST", cache: "no-store", credentials: "same-origin",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${authData.session.access_token}` },
-    body: JSON.stringify({ ...payload, ...(slot === "practice" ? { slot } : {}), ...(cloudState ? { cloudState } : {}) }),
+    body: JSON.stringify({ ...payload, ...(slot === "practice" ? { slot } : {}) }),
   });
   const data: ApiData = await response.json();
-  // Rejected attempts update the encrypted checkpoint too, preserving per-browser limits.
-  if (data.cloudState) {
-    try { window.localStorage.setItem(STORAGE_KEYS[slot], data.cloudState); }
-    catch { throw new Error("進捗を保存できませんでした。ブラウザの保存領域を確認し、新しい演習を開始してください。"); }
-  }
   if (!response.ok) throw new Error(`${data.error?.message ?? "処理に失敗しました。"} (${data.error?.code ?? response.status})`);
   return data;
 }
 const bootstrapRequests: Partial<Record<Slot, Promise<ApiData>>> = {};
 function bootstrap(autoStart: boolean, slot: Slot) {
   bootstrapRequests[slot] ??= (async () => {
-    if (savedState(slot)) return api("/current/restore", {}, slot);
-    return autoStart ? api("", { labId: "water-01" }, slot) : {};
+    try {
+      return await api("/current/restore", {}, slot);
+    } catch (e) {
+      // Only a nonexistent session should be auto-created. Never mask 401, 403, or DB errors.
+      if (e instanceof Error && (e.message.includes("(SESSION_NOT_FOUND)") || e.message.includes("(SESSION_EXPIRED)"))) {
+        return autoStart ? api("", { labId: "water-01" }, slot) : {};
+      }
+      throw e;
+    }
   })().finally(() => { delete bootstrapRequests[slot]; });
   return bootstrapRequests[slot]!;
 }
@@ -275,10 +275,12 @@ export function AquaPractice({ enabled, autoStart = false, initialTrack = "red",
       </div>
     </div>}
     <div className="practice-feedback" aria-live="polite">{message && <p role="status">{message}</p>}{error && <p role="alert" className="practice-error">{error}</p>}</div>
-    {enabled && !loading && !session && <section className="panel aqua-report"><h2>{practice ? "Blue Team の練習" : "新しいブラウザ演習"}</h2><p>{practice ? "練習用の演習を開始します。通常の演習とは別に保存されます。" : "このブラウザ専用の演習を開始します。有効期限は24時間です。同じブラウザで再開できます。ブラウザの保存データを削除すると進捗は失われます。"}</p><button className="button primary" disabled={busy} onClick={() => void run(() => call("", { labId: "water-01" }), "演習を開始しました。")}>演習を開始</button></section>}
+    {enabled && !loading && !session && error && <section className="panel aqua-report"><h2>演習サーバーに接続できません</h2><p>原因を確認してから再試行してください。認証とSupabaseの保存先が正常なら自動的に演習画面へ進みます。</p><button className="button primary" disabled={busy} onClick={() => void run(() => api("/current/restore", {}, slot).catch(async e => { if (e instanceof Error && (e.message.includes("(SESSION_NOT_FOUND)") || e.message.includes("(SESSION_EXPIRED)"))) return api("", {labId:"water-01"}, slot); throw e; }), "演習に接続しました。")}>再接続</button></section>}
+    {enabled && !loading && !session && !error && <p role="status" className="aqua-status">演習を準備しています…</p>}
     {session && <>
       <nav className="aqua-nav track-switch" aria-label="テスト演習トラック">{tracks.map(([id, label]) => <button key={id} aria-pressed={track === id} onClick={() => { setTrack(id); setMessage(""); setError(""); }}>{label}</button>)}</nav>
       {track === "red" && !practice && <>
+        
         <AquaTerminal key={`${session.id}-${selectedId}`} stageId={selectedId} terminal={session.terminal ?? initialTerminal()} busy={busy} execute={executeCommand} hint={generateHint} figureOpen={figureOpen} onFigureToggle={setFigureOpen}
           aside={<section className="panel mission-panel" aria-labelledby="red-missions-title">
             <h2 id="red-missions-title" className="mission-title">調査ステージ</h2>

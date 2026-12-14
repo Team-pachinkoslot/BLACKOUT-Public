@@ -1,6 +1,7 @@
 "use client";
-import { useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Lightbulb, Terminal, ChevronRight, CheckCircle2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Lightbulb, CheckCircle2 } from "lucide-react";
+import { AquaRealTerminal, loadAquaRealCheckpoints } from "./AquaRealTerminal";
 import { initialTerminal, lessonProgress, terminalLessons, type CommandHint, type TerminalResult, type TerminalState } from "@/lib/aqua/scenarios/terminal-lessons";
 
 interface Entry { command: string; output: string; error: boolean }
@@ -19,7 +20,17 @@ export function AquaTerminal({ stageId, terminal = initialTerminal(), busy, exec
   const input = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const lesson = terminalLessons[stageId];
-  const progress = lessonProgress(stageId, terminal);
+  const [realCheckpoints, setRealCheckpoints] = useState<string[]>([]);
+  useEffect(() => {
+    if (stageId !== "S01") return;
+    let active = true;
+    loadAquaRealCheckpoints().then(ids => { if (active) setRealCheckpoints(ids); })
+      .catch(err => console.error("AQUA checkpoints:", err));
+    return () => { active = false; };
+  }, [stageId]);
+  const progress = stageId === "S01"
+    ? { done: lesson.steps.filter(s => realCheckpoints.includes(s.observation)).length, total: lesson.steps.length }
+    : lessonProgress(stageId, terminal);
   const disabled = busy || pending || hintLoading;
   async function submit() {
     const value = command.trim(); if (!value || disabled) return;
@@ -53,7 +64,7 @@ export function AquaTerminal({ stageId, terminal = initialTerminal(), busy, exec
     <div className="lab-columns is-red">
       <aside className="lab-aside" aria-label="調査の進み具合とヒント">
         <div className="lab-aside-missions">{aside}</div>
-        <div className="lab-aside-status"><section className="panel terminal-observations"><div className="eyebrow">INVESTIGATION CHECKPOINTS</div><h3>確認できたこと <span>{progress.done} / {progress.total}</span></h3><ul>{lesson.steps.map(step => <li key={step.observation} className={terminal.observations.includes(step.observation) ? "is-observed" : ""}><CheckCircle2 size={16}/><span>{step.concept}</span></li>)}</ul><p>コマンドの結果はターミナルに表示されます。FLAGと根拠を読み取り、下のフォームへ提出してください。</p></section></div>
+        <div className="lab-aside-status"><section className="panel terminal-observations"><div className="eyebrow">INVESTIGATION CHECKPOINTS</div><h3>確認できたこと <span>{progress.done} / {progress.total}</span></h3><ul>{lesson.steps.map(step => <li key={step.observation} className={(stageId === "S01" ? realCheckpoints : terminal.observations).includes(step.observation) ? "is-observed" : ""}><CheckCircle2 size={16}/><span>{step.concept}</span></li>)}</ul><p>コマンドの結果はターミナルに表示されます。FLAGと根拠を読み取り、下のフォームへ提出してください。</p></section></div>
         <div className="lab-aside-hints"><section className="command-hint-panel panel" id="red-hints" aria-label="進捗に応じたコマンドヒント">
         <div className="command-hint-heading"><div><Lightbulb size={18}/><h3>何を入力すればいい？</h3></div><span>次の一手を案内</span></div>
         <p>いまの調査状況と入力エラーに合わせて、段階的にヒントを作ります。</p>
@@ -64,20 +75,7 @@ export function AquaTerminal({ stageId, terminal = initialTerminal(), busy, exec
       <div className="lab-work">
         <section className="panel terminal-panel" aria-label="作業パネル">
           {header}
-          <section className="training-terminal" aria-label="ブラウザ内の模擬ターミナル">
-        <header className="terminal-titlebar"><span className="terminal-window-dots"><i/><i/><i/></span><span><Terminal size={14}/> AQUA TERMINAL</span><strong>SIMULATED</strong></header>
-        <div className="terminal-context"><span>{terminal.host === "target" ? "aquareader@aqua.lab.test" : "learner@ics-kali"}</span><span>{terminal.cwd}</span></div>
-        <div className="terminal-log" ref={log} role="log" aria-label="コマンド実行履歴" aria-live="polite" aria-relevant="additions text">
-          <div className="terminal-welcome"><strong>PROJECT AQUA / STAGE {stageId.slice(1)}</strong><p>コマンドを入力して、調査結果を読み取ってください。<br/>使い方はhelp、書き方の案内は「ヒントを生成」。</p><p className="terminal-muted">実Linuxへ接続しない、演習用の仮想端末です。</p></div>
-          {entries.map((entry,i) => <div className="terminal-entry" key={i}><div className="terminal-command"><span aria-hidden="true">❯</span> {entry.command}</div>{entry.output && <pre className={entry.error ? "terminal-output terminal-error" : "terminal-output"}>{entry.output}</pre>}</div>)}
-          {pending && <div className="terminal-pending" role="status"><span/> {phase === "sending" ? "コマンドを確認しています…" : "教材の応答を再現しています…"}</div>}
-        </div>
-        <form className="terminal-command-form" onSubmit={e => { e.preventDefault(); void submit(); }}><label className="sr-only" htmlFor={`command-${stageId}`}>模擬ターミナルのコマンド</label><ChevronRight size={17}/><input ref={input} id={`command-${stageId}`} name="command" value={command} onChange={e => setCommand(e.target.value)} placeholder="コマンドを入力 / help" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={512} disabled={disabled} onKeyDown={e => {
-          if (e.key === "ArrowUp") { e.preventDefault(); const index = historyIndex < 0 ? commands.length-1 : Math.max(0,historyIndex-1); setHistoryIndex(index); setCommand(commands[index] ?? ""); }
-          else if (e.key === "ArrowDown") { e.preventDefault(); const index = historyIndex + 1; setHistoryIndex(index >= commands.length ? -1 : index); setCommand(commands[index] ?? ""); }
-        }}/><button type="submit" disabled={disabled || !command.trim()} aria-label="コマンドを実行"><ArrowUp size={17}/><span>実行</span></button></form>
-        <footer className="terminal-footer"><span>Enterで実行 / ↑↓で入力履歴</span><button type="button" disabled={disabled} onClick={() => { setCommand("help"); input.current?.focus(); }}>helpを入力</button></footer>
-      </section>
+          <AquaRealTerminal stageId={stageId} onCheckpoint={observation => setRealCheckpoints(previous => previous.includes(observation) ? previous : [...previous, observation])} />
         </section>
         {below}
       </div>
