@@ -1,141 +1,121 @@
+import type { NextRequest } from "next/server";
+import { authenticate } from "@/app/api/_lib/auth";
 import { ScenarioRuntimeError, LabError } from "./errors.server";
-import { getAquaUser } from "@/lib/aqua/auth.server";
-import { getScenarioMode, type StartedSession } from "./runtime.server";
+import { getScenarioMode } from "./runtime.server";
 import type { SessionAccess, ReportFields } from "./session-types";
 import type { BlueActionCode } from "./aqua";
 import { SimulatorScenarioRuntime } from "./simulator.server";
-import { restoreCloudState, encodeCloudState, checkpointCookie, recentStarts, type StateSlot } from "./cloud-state.server";
 
-const COOKIE = (slot: StateSlot) => (slot === "practice" ? "aqua_practice_session" : "aqua_session");
+type Slot = "normal" | "practice";
+type StoredRow = { snapshot: unknown; session_token: string; revision: number };
 const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 function fail(code: string, message: string, status = 400): never { throw new LabError(code, message, status); }
-function checkRequest(request: Request, mutation = false) {
+function text(v: unknown): string { return typeof v === "string" ? v : ""; }
+function evidenceFields(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+}
+function checkRequest(request: Request, mutation: boolean) {
   if (getScenarioMode() !== "simulator") throw new ScenarioRuntimeError();
   const url = new URL(request.url);
-  // Vercel HTTPS origins and loopback development are supported. No target hosts are contacted.
-  const local = (hostname: string) => ["127.0.0.1", "localhost", "[::1]"].includes(hostname);
+  const local = (host: string) => ["127.0.0.1", "localhost", "[::1]"].includes(host);
   const host = request.headers.get("host") ?? url.host;
-  let authority: URL;
-  try { authority = new URL(`${url.protocol}//${host}`); } catch { return fail("ORIGIN_REJECTED", "接続先を確認してください。", 403); }
-  const matches = authority.host === url.host || (local(authority.hostname) && local(url.hostname) && authority.port === url.port);
-  if (!matches || authority.username || authority.password || authority.host !== host || (authority.protocol !== "https:" && !local(authority.hostname))) fail("ORIGIN_REJECTED", "接続先を確認してください。", 403);
+  let origin: URL;
+  try { origin = new URL(`${url.protocol}//${host}`); } catch { return fail("ORIGIN_REJECTED", "接続先を確認してください。", 403); }
+  if (origin.host !== url.host || (origin.protocol !== "https:" && !local(origin.hostname))) fail("ORIGIN_REJECTED", "接続先を確認してください。", 403);
   if (request.headers.get("sec-fetch-site") === "cross-site") fail("ORIGIN_REJECTED", "同じサイトから操作してください。", 403);
-  if (mutation) {
-    if (request.headers.get("origin") !== authority.origin) fail("ORIGIN_REJECTED", "同じサイトから操作してください。", 403);
-    if (!request.headers.get("content-type")?.startsWith("application/json")) fail("INVALID_CONTENT_TYPE", "JSONで送信してください。", 415);
-  }
-}
-export function sessionAccess(request: Request, id?: string, slot: StateSlot = "normal"): SessionAccess {
-  const name = COOKIE(slot);
-  const cookie = request.headers.get("cookie")?.split(";").map(v => v.trim()).find(v => v.startsWith(`${name}=`))?.slice(name.length + 1);
-  const match = cookie?.match(/^([a-f0-9-]{36})\.([a-f0-9]{64})$/);
-  if (!match) fail("AUTHENTICATION_REQUIRED", "テスト演習を開始してください。", 401);
-  if (id && id !== "current" && id !== match[1]) fail("SESSION_NOT_FOUND", "セッションが見つかりません。", 404);
-  return { sessionId: match[1], token: match[2] };
-}
-function response(value: Record<string, unknown>, request: Request, status = 200, runtime?: SimulatorScenarioRuntime, starts: number[] = [], started?: StartedSession, slot: StateSlot = "normal", ownerUserId?: string) {
-  const headers = new Headers(noStore);
-  if (runtime) {
-    const snapshot = JSON.parse(runtime.cloudSnapshot());
-    if (snapshot.sessions.length === 1) {
-      // Bind encrypted browser state to the verified Supabase user.
-      if (ownerUserId) snapshot.ownerUserId = ownerUserId;
-      const cloudState = encodeCloudState(JSON.stringify(snapshot));
-      value = { ...value, cloudState };
-      headers.append("Set-Cookie", checkpointCookie(cloudState, starts, new URL(request.url).protocol === "https:", slot));
-    }
-  }
-  if (started) headers.append("Set-Cookie", `${COOKIE(slot)}=${started.sessionId}.${started.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${new URL(request.url).protocol === "https:" ? "; Secure" : ""}`);
-  return Response.json(value, { status, headers });
+  if (mutation && (request.headers.get("origin") !== origin.origin || !request.headers.get("content-type")?.startsWith("application/json"))) fail("ORIGIN_REJECTED", "同じサイトからJSONで送信してください。", 403);
 }
 async function body(request: Request): Promise<Record<string, unknown>> {
-  const reader = request.body?.getReader();
-  if (!reader) fail("INVALID_BODY", "入力を確認してください。");
-  let length = 0;
-  const chunks: Uint8Array[] = [];
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    length += value.length;
-    if (length > 512_000) { await reader.cancel(); fail("BODY_TOO_LARGE", "入力が長すぎます。", 413); }
-    chunks.push(value);
-  }
-  try {
-    const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    if (!data || typeof data !== "object" || Array.isArray(data)) fail("INVALID_BODY", "入力を確認してください。");
-    return data;
-  } catch { return fail("INVALID_BODY", "入力を確認してください。"); }
+  const length = Number(request.headers.get("content-length"));
+  if (length > 512_000) fail("BODY_TOO_LARGE", "入力が長すぎます。", 413);
+  const raw = await request.text();
+  if (raw.length > 512_000) fail("BODY_TOO_LARGE", "入力が長すぎます。", 413);
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { return fail("INVALID_BODY", "JSONを確認してください。"); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) fail("INVALID_BODY", "入力を確認してください。");
+  return data as Record<string, unknown>;
 }
-function text(value: unknown) { return typeof value === "string" ? value : ""; }
-function evidenceFields(data: unknown): Record<string, string> {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return {};
-  return Object.fromEntries(Object.entries(data).filter(([, value]) => typeof value === "string")) as Record<string, string>;
-}
+function response(data: Record<string, unknown>, status = 200) { return Response.json(data, { status, headers: noStore }); }
+
+/** Server-side storage. Nothing in the browser may select or modify this table directly. */
 export async function handleSessionRequest(request: Request, id?: string, operation?: string) {
   let runtime: SimulatorScenarioRuntime | undefined;
-  let starts: number[] = [];
-  let slot: StateSlot = "normal";
-  let authenticatedUserId = "";
   try {
     checkRequest(request, request.method !== "GET");
-    const user = await getAquaUser(request);
-    if (!user) {
-      return Response.json({ error: { code: "AUTHENTICATION_REQUIRED", message: "ログインが必要です。" } }, { status: 401, headers: noStore });
-    }
-    authenticatedUserId = user.id;
+    const auth = await authenticate(request as NextRequest);
+    if (!auth) return response({ error: { code: "AUTHENTICATION_REQUIRED", message: "ICS Labにログインしてください。" } }, 401);
     const data = request.method === "POST" ? await body(request) : {};
-    // 練習モードは別の Cookie・保存データで扱い、通常の進捗に影響させない。
-    slot = data.slot === "practice" ? "practice" : "normal";
+    const slot: Slot = data.slot === "practice" ? "practice" : "normal";
+    const selector = () => auth.admin.from("aqua_sessions").select("snapshot,session_token,revision").eq("user_id", auth.user.id).eq("slot", slot);
+    const { data: existing, error: readError } = await selector().maybeSingle();
+    if (readError) throw readError;
+    const row = existing as StoredRow | null;
     if (request.method === "POST" && !id) {
-      starts = recentStarts(request, slot);
-      runtime = SimulatorScenarioRuntime.fromCloudSnapshot(undefined, starts);
+      // A new session explicitly replaces the previous session for this user and slot.
+      runtime = SimulatorScenarioRuntime.fromCloudSnapshot();
       const started = await runtime.start(text(data.labId), slot);
-      starts.push(Date.now());
-      return response({ session: started.session }, request, 201, runtime, starts, started, slot, authenticatedUserId);
+      const snapshot = JSON.parse(runtime.cloudSnapshot());
+      const { error } = await auth.admin.from("aqua_sessions").upsert({
+        user_id: auth.user.id, slot, snapshot, session_token: started.token,
+        revision: (row?.revision ?? -1) + 1, updated_at: new Date().toISOString()
+      }, { onConflict: "user_id,slot" });
+      if (error) throw error;
+      return response({ session: started.session }, 201);
     }
-    const access = sessionAccess(request, id, slot);
-    const snapshot = restoreCloudState(request, data.cloudState, slot);
-    const owner = (JSON.parse(snapshot) as { ownerUserId?: string }).ownerUserId;
-    if (owner !== authenticatedUserId) {
-      fail("SESSION_OWNER_MISMATCH", "保存済みの演習は別のユーザーまたは旧形式のものです。新しい演習を開始してください。", 403);
-    }
-    starts = recentStarts(request, slot);
-    runtime = SimulatorScenarioRuntime.fromCloudSnapshot(snapshot, starts);
+    if (!row) fail("SESSION_NOT_FOUND", "このアカウントにはまだ演習がありません。", 404);
+    const snapshot = typeof row.snapshot === "string" ? row.snapshot : JSON.stringify(row.snapshot);
+    runtime = SimulatorScenarioRuntime.fromCloudSnapshot(snapshot);
+    const snapshotData = JSON.parse(snapshot) as { sessions?: { id: string }[] };
+    const sessionId = snapshotData.sessions?.[0]?.id;
+    if (!sessionId) fail("SESSION_NOT_FOUND", "演習データがありません。", 404);
+    if (id && id !== "current" && id !== sessionId) fail("SESSION_NOT_FOUND", "セッションが見つかりません。", 404);
+    const access: SessionAccess = { sessionId, token: row.session_token };
     const current = await runtime.getSession(access);
-    if (current.exerciseMode !== slot) fail("INVALID_CLOUD_STATE", "演習データの種類が一致しません。新しい演習を開始してください。", 409);
-    const ok = (value: Record<string, unknown>) => response(value, request, 200, runtime, starts, undefined, slot, authenticatedUserId);
-    if ((!operation && request.method === "GET") || (operation === "restore" && request.method === "POST")) return ok({ session: current });
-    if (operation === "materials") return fail("COMMAND_REQUIRED", "教材はターミナルのコマンドで調査してください。", 409);
-    if (operation === "commands") return ok(await runtime.executeCommand(access, text(data.stageId), text(data.command)));
-    if (request.method !== "POST") return fail("NOT_FOUND", "操作が見つかりません。", 404);
-    if (operation === "reset") {
+    if (current.exerciseMode !== slot) fail("INVALID_SESSION", "演習モードが一致しません。", 409);
+    // Read-only operations don't rewrite the server's state.
+    if ((!operation && request.method === "GET") || (operation === "restore" && request.method === "POST")) return response({ session: current });
+    if (operation === "materials") fail("COMMAND_REQUIRED", "教材はターミナルのコマンドで調査してください。", 409);
+    if (request.method !== "POST") fail("NOT_FOUND", "操作が見つかりません。", 404);
+    let result: Record<string, unknown>;
+    let nextToken = row.session_token;
+    if (operation === "commands") result = await runtime.executeCommand(access, text(data.stageId), text(data.command));
+    else if (operation === "reset") {
       const started = await runtime.reset(access);
-      return response({ session: started.session }, request, 201, runtime, starts, started, slot, authenticatedUserId);
+      nextToken = started.token;
+      result = { session: started.session };
     }
-    if (operation === "flags") return ok({ session: await runtime.submitFlag(access, text(data.stageId), text(data.flag), evidenceFields(data.evidence)) });
-    if (operation === "hints") {
+    else if (operation === "flags") result = { session: await runtime.submitFlag(access, text(data.stageId), text(data.flag), evidenceFields(data.evidence)) };
+    else if (operation === "hints") {
       const hint = await runtime.getHint(access, text(data.stageId), typeof data.index === "number" ? data.index : -1);
-      return ok({ ...hint, session: await runtime.getSession(access) });
+      result = { ...hint, session: await runtime.getSession(access) };
     }
-    if (operation === "stage5-evidence") return ok(await runtime.stage5Evidence(access, { sourceIp: text(data.sourceIp), firstEventTimestampUtc: text(data.firstEventTimestampUtc) }));
-    if (operation === "report") {
+    else if (operation === "stage5-evidence") result = await runtime.stage5Evidence(access, { sourceIp: text(data.sourceIp), firstEventTimestampUtc: text(data.firstEventTimestampUtc) });
+    else if (operation === "report") {
       const fields = evidenceFields(data.report);
       const report: ReportFields = { observations: text(fields.observations), evidence: text(fields.evidence), timeline: text(fields.timeline), improvements: text(fields.improvements), ...(text(data.track) === "blue" ? { impact: text(fields.impact) } : {}) };
-      return ok({ session: await runtime.submitReport(access, text(data.track) as "red" | "blue", report) });
+      result = { session: await runtime.submitReport(access, text(data.track) as "red" | "blue", report) };
     }
-    if (operation === "blue-actions") return ok({ session: await runtime.performBlueAction(access, text(data.action) as BlueActionCode) });
-    if (operation === "blue-check") return ok(await runtime.checkBlueJudgment(access, text(data.judgmentId), data.answer));
-    if (operation === "blue-observe") return ok({ session: await runtime.observeRecovery(access) });
-    if (operation === "blue-hints") {
+    else if (operation === "blue-actions") result = { session: await runtime.performBlueAction(access, text(data.action) as BlueActionCode) };
+    else if (operation === "blue-check") result = await runtime.checkBlueJudgment(access, text(data.judgmentId), data.answer);
+    else if (operation === "blue-observe") result = { session: await runtime.observeRecovery(access) };
+    else if (operation === "blue-hints") {
       const hint = await runtime.getBlueHint(access, text(data.judgmentId), typeof data.index === "number" ? data.index : -1);
-      return ok({ ...hint, session: await runtime.getSession(access) });
+      result = { ...hint, session: await runtime.getSession(access) };
     }
-    return fail("NOT_FOUND", "操作が見つかりません。", 404);
-  } catch (error) {
-    if (error instanceof LabError) {
-      const maySave = ![401, 404, 410, 503].includes(error.status);
-      return response({ error: { code: error.code, message: error.message } }, request, error.status, maySave ? runtime : undefined, starts, undefined, slot, authenticatedUserId);
-    }
-    return response({ error: { code: "INTERNAL_ERROR", message: "演習データを処理できませんでした。再読込してお試しください。" } }, request, 500);
+    else fail("NOT_FOUND", "操作が見つかりません。", 404);
+    const nextSnapshot = JSON.parse(runtime.cloudSnapshot());
+    // Compare-and-swap avoids silently overwriting progress from another tab.
+    const { data: updated, error: writeError } = await auth.admin.from("aqua_sessions")
+      .update({ snapshot: nextSnapshot, session_token: nextToken, revision: row.revision + 1, updated_at: new Date().toISOString() })
+      .eq("user_id", auth.user.id).eq("slot", slot).eq("revision", row.revision)
+      .select("revision").maybeSingle();
+    if (writeError) throw writeError;
+    if (!updated) fail("SESSION_CONFLICT", "別のタブで進捗が更新されました。再読み込みしてください。", 409);
+    return response(result, operation === "reset" ? 201 : 200);
+  } catch (e) {
+    if (e instanceof LabError) return response({ error: { code: e.code, message: e.message } }, e.status);
+    console.error("AQUA session API error", e);
+    return response({ error: { code: "INTERNAL_ERROR", message: "演習を処理できませんでした。設定や接続を確認してください。" } }, 500);
   } finally { runtime?.dispose(); }
 }
