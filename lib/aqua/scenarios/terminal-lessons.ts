@@ -21,8 +21,8 @@ export interface TerminalLessonStep { observation: string; concept: string; synt
 export const initialTerminal = (): TerminalState => ({ host: "kali", cwd: "/home/learner", observations: [], commandCount: 0 });
 export const terminalLessons: Record<string, { title: string; scene: TerminalScene; steps: TerminalLessonStep[] }> = {
   S01: { title: "公開サービスを調べる", scene: "recon", steps: [
-    { observation: "S01:services", concept: "最初に、演習ホストで公開されているポートとサービスを確認します。", syntax: "nmap -sT -p <ポート番号> <演習ホスト>", command: "nmap -sT -p 22,8080 aqua.lab.test", explanation: "-sTはTCP接続の調査、-pは確認するポートです。ここでは模擬結果だけを返します。" },
-    { observation: "S01:discovery", concept: "HTTPサービスを見つけたら、サービス一覧のページを取得しましょう。", syntax: "curl http://<演習ホスト>:8080/training/discovery", command: "curl http://aqua.lab.test:8080/training/discovery", explanation: "curlはページの本文を表示します。レスポンスからポート情報とFLAGを読み取ります。" },
+    { observation: "S01:services", concept: "最初に、演習ホストで公開されているポートとサービスを確認します。", syntax: "ss -lnt", command: "ss -lnt", explanation: "ssでコンテナ内の待ち受けポートを表示し、8080番の模擬HTTPサービスを確認します。" },
+    { observation: "S01:discovery", concept: "HTTPサービスを見つけたら、サービス一覧のページを取得しましょう。", syntax: "curl -s http://127.0.0.1:8080/services", command: "curl -s http://127.0.0.1:8080/services", explanation: "curlでローカルの模擬サービス一覧を読み取ります。FLAG判定は次の工程です。" },
   ] },
   S02: { title: "HTMLに残る手掛かりを読む", scene: "web", steps: [
     { observation: "S02:source", concept: "Webページは見た目だけでなくHTMLソースも手掛かりになります。まずトップページを読みます。", syntax: "curl http://<演習ホスト>:8080/", command: "curl http://aqua.lab.test:8080/", explanation: "HTMLコメントは<!-- ... -->です。画面に表示されない点検資料のパスを探しましょう。" },
