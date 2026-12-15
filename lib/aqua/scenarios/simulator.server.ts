@@ -306,7 +306,7 @@ export class SimulatorScenarioRuntime implements ScenarioRuntimeAdapter {
       return { flag: s.flags.S05 };
     });
   }
-  async submitFlag(access: SessionAccess, stage: string, flag: string, evidence: Record<string, string> = {}, realS01Verified = false) {
+  async submitFlag(access: SessionAccess, stage: string, flag: string, evidence: Record<string, string> = {}, realS01Verified = false, realS02Verified = false) {
     return this.transaction(access, s => {
       const id = stageId(stage); requireStage(s, id);
       if (s.completedStages.includes(id)) return view(s);
@@ -315,6 +315,8 @@ export class SimulatorScenarioRuntime implements ScenarioRuntimeAdapter {
       if (id === "S01") {
         if (!realS01Verified) fail("COMMAND_REQUIRED", "?Linux????????????2??????????", 409);
         if (evidence.ports?.trim() !== "8080") fail("EVIDENCE_REQUIRED", "?????8080??????????");
+      } else if (id === "S02") {
+        if (!realS02Verified) fail("COMMAND_REQUIRED", "Complete both real Linux S02 checkpoints.", 409);
       } else if (!terminalLessons[id].steps.every(step => s.terminal?.observations.includes(step.observation))) {
         fail("COMMAND_REQUIRED", "???????????????????", 409);
       }

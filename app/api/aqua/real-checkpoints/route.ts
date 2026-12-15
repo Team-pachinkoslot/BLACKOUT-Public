@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const OBSERVATIONS = new Set(["S01:services", "S01:discovery"]);
+const OBSERVATIONS = new Set(["S01:services", "S01:discovery", "S02:source", "S02:inspection"]);
 const HEADERS = { "Cache-Control": "private, no-store" };
 
 function clients() {
@@ -52,7 +52,9 @@ export async function POST(request: NextRequest) {
     if (body.length > 2048) return error("データが大きすぎます", 413);
     const proof = JSON.parse(body) as Record<string, unknown>;
     if (typeof proof.userId !== "string" || proof.userId !== context.userId ||
-        proof.stageId !== "S01" || typeof proof.observation !== "string" ||
+        !["S01", "S02"].includes(String(proof.stageId)) ||
+        typeof proof.observation !== "string" ||
+        !proof.observation.startsWith(`${proof.stageId}:`) ||
         !OBSERVATIONS.has(proof.observation) || typeof proof.time !== "number" ||
         !Number.isSafeInteger(proof.time) || Math.abs(Date.now() - proof.time) > 60_000 ||
         typeof proof.nonce !== "string" || !/^[a-f0-9]{32}$/.test(proof.nonce) ||
