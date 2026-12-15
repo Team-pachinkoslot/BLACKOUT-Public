@@ -130,6 +130,18 @@ export async function handleSessionRequest(request: Request, id?: string, operat
         const found = new Set((checkpoints ?? []).map(row => row.observation));
         realS04Verified = required.every(value => found.has(value));
       }
+      let realS05Verified = false;
+      if (text(data.stageId) === "S05" && slot === "normal") {
+        const required = ["S05:log-read", "S05:log-filter"];
+        const { data: checkpoints, error: checkpointError } = await auth.admin
+          .from("aqua_real_checkpoints")
+          .select("observation")
+          .eq("user_id", auth.user.id)
+          .in("observation", required);
+        if (checkpointError) throw checkpointError;
+        const found = new Set((checkpoints ?? []).map(row => row.observation));
+        realS05Verified = required.every(value => found.has(value));
+      }
       result = {
         session: await runtime.submitFlag(
           access,
@@ -139,7 +151,8 @@ export async function handleSessionRequest(request: Request, id?: string, operat
           realS01Verified,
           realS02Verified,
           realS03Verified,
-          realS04Verified
+          realS04Verified,
+          realS05Verified
         )
       };
     }
@@ -147,7 +160,25 @@ export async function handleSessionRequest(request: Request, id?: string, operat
       const hint = await runtime.getHint(access, text(data.stageId), typeof data.index === "number" ? data.index : -1);
       result = { ...hint, session: await runtime.getSession(access) };
     }
-    else if (operation === "stage5-evidence") result = await runtime.stage5Evidence(access, { sourceIp: text(data.sourceIp), firstEventTimestampUtc: text(data.firstEventTimestampUtc) });
+    else if (operation === "stage5-evidence") {
+      let realS05Verified = false;
+      if (slot === "normal") {
+        const required = ["S05:log-read", "S05:log-filter"];
+        const { data: checkpoints, error: checkpointError } = await auth.admin
+          .from("aqua_real_checkpoints")
+          .select("observation")
+          .eq("user_id", auth.user.id)
+          .in("observation", required);
+        if (checkpointError) throw checkpointError;
+        const found = new Set((checkpoints ?? []).map(row => row.observation));
+        realS05Verified = required.every(value => found.has(value));
+      }
+      result = await runtime.stage5Evidence(
+        access,
+        { sourceIp: text(data.sourceIp), firstEventTimestampUtc: text(data.firstEventTimestampUtc) },
+        realS05Verified
+      );
+    }
     else if (operation === "report") {
       const fields = evidenceFields(data.report);
       const report: ReportFields = { observations: text(fields.observations), evidence: text(fields.evidence), timeline: text(fields.timeline), improvements: text(fields.improvements), ...(text(data.track) === "blue" ? { impact: text(fields.impact) } : {}) };

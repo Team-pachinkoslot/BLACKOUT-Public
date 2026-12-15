@@ -97,6 +97,8 @@ export async function POST(request: NextRequest) {
         stageId: "S01",
         sessionId: session.id,
         flag: session.flags.S01,
+        unlockedStages: Array.isArray(session.completedStages) &&
+          session.completedStages.includes("S04") ? ["S05"] : [],
         flags: {
           ...(Array.isArray(session.completedStages) &&
           session.completedStages.includes("S01") &&
