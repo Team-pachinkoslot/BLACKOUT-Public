@@ -296,17 +296,17 @@ export class SimulatorScenarioRuntime implements ScenarioRuntimeAdapter {
       return generateCommandHint(id, s.terminal ?? initialTerminal(), index);
     });
   }
-  async stage5Evidence(access: SessionAccess, answer: { sourceIp: string; firstEventTimestampUtc: string }) {
+  async stage5Evidence(access: SessionAccess, answer: { sourceIp: string; firstEventTimestampUtc: string }, realS05Verified = false) {
     return this.transaction(access, s => {
       requireStage(s, "S05"); attempt(s, "evidence-S05");
-      if (!terminalLessons.S05.steps.every(step => s.terminal?.observations.includes(step.observation))) fail("COMMAND_REQUIRED", "ターミナルでログを読み、grepで記録を絞り込んでください。", 409);
+      if (!realS05Verified) fail("COMMAND_REQUIRED", "Complete both real Linux S05 checkpoints.", 409);
       const expected = stage5Answer();
       if (answer.sourceIp !== expected.ip || answer.firstEventTimestampUtc !== expected.time) fail("EVIDENCE_INCORRECT", "送信元と最初のUTC時刻をログで確認してください。");
       s.stage5Verified = true; record(s, "STAGE5_EVIDENCE_ACCEPTED", "S05");
       return { flag: s.flags.S05 };
     });
   }
-  async submitFlag(access: SessionAccess, stage: string, flag: string, evidence: Record<string, string> = {}, realS01Verified = false, realS02Verified = false, realS03Verified = false, realS04Verified = false) {
+  async submitFlag(access: SessionAccess, stage: string, flag: string, evidence: Record<string, string> = {}, realS01Verified = false, realS02Verified = false, realS03Verified = false, realS04Verified = false, realS05Verified = false) {
     return this.transaction(access, s => {
       const id = stageId(stage); requireStage(s, id);
       if (s.completedStages.includes(id)) return view(s);
@@ -321,6 +321,8 @@ export class SimulatorScenarioRuntime implements ScenarioRuntimeAdapter {
         if (!realS03Verified) fail("COMMAND_REQUIRED", "Complete the real Linux S03 checkpoint.", 409);
       } else if (id === "S04") {
         if (!realS04Verified) fail("COMMAND_REQUIRED", "Complete all three real Linux S04 checkpoints.", 409);
+      } else if (id === "S05") {
+        if (!realS05Verified) fail("COMMAND_REQUIRED", "Complete both real Linux S05 checkpoints.", 409);
       } else if (!terminalLessons[id].steps.every(step => s.terminal?.observations.includes(step.observation))) {
         fail("COMMAND_REQUIRED", "???????????????????", 409);
       }
