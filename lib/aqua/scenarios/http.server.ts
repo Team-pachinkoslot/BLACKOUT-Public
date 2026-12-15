@@ -97,13 +97,25 @@ export async function handleSessionRequest(request: Request, id?: string, operat
         const found = new Set((checkpoints ?? []).map(row => row.observation));
         realS01Verified = found.has("S01:services") && found.has("S01:discovery");
       }
+      let realS02Verified = false;
+      if (text(data.stageId) === "S02" && slot === "normal") {
+        const { data: checkpoints, error: checkpointError } = await auth.admin
+          .from("aqua_real_checkpoints")
+          .select("observation")
+          .eq("user_id", auth.user.id)
+          .in("observation", ["S02:source", "S02:inspection"]);
+        if (checkpointError) throw checkpointError;
+        const found = new Set((checkpoints ?? []).map(row => row.observation));
+        realS02Verified = found.has("S02:source") && found.has("S02:inspection");
+      }
       result = {
         session: await runtime.submitFlag(
           access,
           text(data.stageId),
           text(data.flag),
           evidenceFields(data.evidence),
-          realS01Verified
+          realS01Verified,
+          realS02Verified
         )
       };
     }
