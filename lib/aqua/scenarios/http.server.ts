@@ -85,7 +85,28 @@ export async function handleSessionRequest(request: Request, id?: string, operat
       nextToken = started.token;
       result = { session: started.session };
     }
-    else if (operation === "flags") result = { session: await runtime.submitFlag(access, text(data.stageId), text(data.flag), evidenceFields(data.evidence)) };
+    else if (operation === "flags") {
+      let realS01Verified = false;
+      if (text(data.stageId) === "S01" && slot === "normal") {
+        const { data: checkpoints, error: checkpointError } = await auth.admin
+          .from("aqua_real_checkpoints")
+          .select("observation")
+          .eq("user_id", auth.user.id)
+          .in("observation", ["S01:services", "S01:discovery"]);
+        if (checkpointError) throw checkpointError;
+        const found = new Set((checkpoints ?? []).map(row => row.observation));
+        realS01Verified = found.has("S01:services") && found.has("S01:discovery");
+      }
+      result = {
+        session: await runtime.submitFlag(
+          access,
+          text(data.stageId),
+          text(data.flag),
+          evidenceFields(data.evidence),
+          realS01Verified
+        )
+      };
+    }
     else if (operation === "hints") {
       const hint = await runtime.getHint(access, text(data.stageId), typeof data.index === "number" ? data.index : -1);
       result = { ...hint, session: await runtime.getSession(access) };
