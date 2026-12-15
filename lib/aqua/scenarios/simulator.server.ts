@@ -1,4 +1,4 @@
-﻿import { simulateCommand } from "./terminal.server";
+import { simulateCommand } from "./terminal.server";
 import { initialTerminal, generateCommandHint, terminalLessons, type TerminalState } from "./terminal-lessons";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from "node:crypto";
@@ -306,14 +306,18 @@ export class SimulatorScenarioRuntime implements ScenarioRuntimeAdapter {
       return { flag: s.flags.S05 };
     });
   }
-  async submitFlag(access: SessionAccess, stage: string, flag: string, evidence: Record<string, string> = {}) {
+  async submitFlag(access: SessionAccess, stage: string, flag: string, evidence: Record<string, string> = {}, realS01Verified = false) {
     return this.transaction(access, s => {
       const id = stageId(stage); requireStage(s, id);
       if (s.completedStages.includes(id)) return view(s);
       attempt(s, `flag-${id}`);
       if (typeof flag !== "string" || flag.length > 160 || hash(flag) !== hash(s.flags[id])) fail("FLAG_INCORRECT", "FLAGが一致しません。教材を確認してください。");
-      if (!terminalLessons[id].steps.every(step => s.terminal?.observations.includes(step.observation))) fail("COMMAND_REQUIRED", "先にターミナルでこのステージの調査を行ってください。", 409);
-      if (id === "S01" && evidence.ports?.split(/[,、\s]+/).filter(Boolean).sort().join(",") !== "22,8080") fail("EVIDENCE_REQUIRED", "公開ポートを2つ記録してください。");
+      if (id === "S01") {
+        if (!realS01Verified) fail("COMMAND_REQUIRED", "?Linux????????????2??????????", 409);
+        if (evidence.ports?.trim() !== "8080") fail("EVIDENCE_REQUIRED", "?????8080??????????");
+      } else if (!terminalLessons[id].steps.every(step => s.terminal?.observations.includes(step.observation))) {
+        fail("COMMAND_REQUIRED", "???????????????????", 409);
+      }
       if (id === "S03" && (!evidence.risk || evidence.risk.trim().length < 10)) fail("EVIDENCE_REQUIRED", "情報公開のリスクを10文字以上で記述してください。");
       if (id === "S04" && !["0444", "444", "-r--r--r--", "r--r--r--"].includes(evidence.permission)) fail("EVIDENCE_REQUIRED", "読み取り専用ファイルの権限を記録してください。");
       if (id === "S05" && !s.stage5Verified) fail("EVIDENCE_REQUIRED", "ログの根拠回答を先に提出してください。");
