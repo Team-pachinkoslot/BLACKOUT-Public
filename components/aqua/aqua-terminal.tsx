@@ -22,13 +22,13 @@ export function AquaTerminal({ stageId, terminal = initialTerminal(), busy, exec
   const lesson = terminalLessons[stageId];
   const [realCheckpoints, setRealCheckpoints] = useState<string[]>([]);
   useEffect(() => {
-    if (!["S01", "S02", "S03"].includes(stageId)) return;
+    if (!["S01", "S02", "S03", "S04"].includes(stageId)) return;
     let active = true;
     loadAquaRealCheckpoints().then(ids => { if (active) setRealCheckpoints(ids); })
       .catch(err => console.error("AQUA checkpoints:", err));
     return () => { active = false; };
   }, [stageId]);
-  const progress = ["S01", "S02", "S03"].includes(stageId)
+  const progress = ["S01", "S02", "S03", "S04"].includes(stageId)
     ? { done: lesson.steps.filter(s => realCheckpoints.includes(s.observation)).length, total: lesson.steps.length }
     : lessonProgress(stageId, terminal);
   const disabled = busy || pending || hintLoading;
@@ -64,7 +64,7 @@ export function AquaTerminal({ stageId, terminal = initialTerminal(), busy, exec
     <div className="lab-columns is-red">
       <aside className="lab-aside" aria-label="調査の進み具合とヒント">
         <div className="lab-aside-missions">{aside}</div>
-        <div className="lab-aside-status"><section className="panel terminal-observations"><div className="eyebrow">INVESTIGATION CHECKPOINTS</div><h3>確認できたこと <span>{progress.done} / {progress.total}</span></h3><ul>{lesson.steps.map(step => <li key={step.observation} className={(["S01", "S02", "S03"].includes(stageId) ? realCheckpoints : terminal.observations).includes(step.observation) ? "is-observed" : ""}><CheckCircle2 size={16}/><span>{step.concept}</span></li>)}</ul><p>コマンドの結果はターミナルに表示されます。FLAGと根拠を読み取り、下のフォームへ提出してください。</p></section></div>
+        <div className="lab-aside-status"><section className="panel terminal-observations"><div className="eyebrow">INVESTIGATION CHECKPOINTS</div><h3>確認できたこと <span>{progress.done} / {progress.total}</span></h3><ul>{lesson.steps.map(step => <li key={step.observation} className={(["S01", "S02", "S03", "S04"].includes(stageId) ? realCheckpoints : terminal.observations).includes(step.observation) ? "is-observed" : ""}><CheckCircle2 size={16}/><span>{step.concept}</span></li>)}</ul><p>コマンドの結果はターミナルに表示されます。FLAGと根拠を読み取り、下のフォームへ提出してください。</p></section></div>
         <div className="lab-aside-hints"><section className="command-hint-panel panel" id="red-hints" aria-label="進捗に応じたコマンドヒント">
         <div className="command-hint-heading"><div><Lightbulb size={18}/><h3>何を入力すればいい？</h3></div><span>次の一手を案内</span></div>
         <p>いまの調査状況と入力エラーに合わせて、段階的にヒントを作ります。</p>

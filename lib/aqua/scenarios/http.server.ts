@@ -118,6 +118,18 @@ export async function handleSessionRequest(request: Request, id?: string, operat
         if (checkpointError) throw checkpointError;
         realS03Verified = (checkpoints ?? []).some(row => row.observation === "S03:memo");
       }
+      let realS04Verified = false;
+      if (text(data.stageId) === "S04" && slot === "normal") {
+        const required = ["S04:connected", "S04:permissions", "S04:readme"];
+        const { data: checkpoints, error: checkpointError } = await auth.admin
+          .from("aqua_real_checkpoints")
+          .select("observation")
+          .eq("user_id", auth.user.id)
+          .in("observation", required);
+        if (checkpointError) throw checkpointError;
+        const found = new Set((checkpoints ?? []).map(row => row.observation));
+        realS04Verified = required.every(value => found.has(value));
+      }
       result = {
         session: await runtime.submitFlag(
           access,
@@ -126,7 +138,8 @@ export async function handleSessionRequest(request: Request, id?: string, operat
           evidenceFields(data.evidence),
           realS01Verified,
           realS02Verified,
-          realS03Verified
+          realS03Verified,
+          realS04Verified
         )
       };
     }
