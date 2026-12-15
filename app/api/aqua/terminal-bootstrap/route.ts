@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
       !Number.isFinite(Date.parse(session.expiresAt)) ||
       Date.parse(session.expiresAt) <= Date.now() ||
       typeof session.flags?.S01 !== "string" ||
-      !/^AQUA\{S01_[a-f0-9]{48}\}$/.test(session.flags.S01)
+      !/^(?:FLAG\{S01_[a-f0-9]{12}\}|AQUA\{S01_[a-f0-9]{48}\})$/.test(session.flags.S01)
     ) {
       return failure("Invalid or expired AQUA session", 409);
     }

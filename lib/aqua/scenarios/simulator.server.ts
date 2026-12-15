@@ -57,7 +57,7 @@ function migrateSession(raw: unknown): StoredSession {
   const s = raw as unknown as StoredSession & Record<string, unknown>;
   // 追加されたステージには新しい FLAG を発行する。既存の FLAG は変えない。
   const flags = isRecord(raw.flags) ? Object.fromEntries(Object.entries(raw.flags).filter(([, v]) => typeof v === "string")) as Record<string, string> : {};
-  for (const stage of aquaScenario.redStages) flags[stage.id] ??= `AQUA{${stage.id}_${randomBytes(24).toString("hex")}}`;
+  for (const stage of aquaScenario.redStages) flags[stage.id] ??= `FLAG{${stage.id}_${randomBytes(6).toString("hex")}}`;
   s.flags = flags;
   // 削除されたステージは得点・完了判定に数えない(重複も除く)。
   const known = new Set<string>(aquaScenario.redStages.map(x => x.id));
@@ -211,7 +211,7 @@ export class SimulatorScenarioRuntime implements ScenarioRuntimeAdapter {
   }
   private insert(db: DatabaseSync, mode: BlueMode = "normal") {
     const token = randomBytes(32).toString("hex");
-    const s: StoredSession = { schemaVersion: SESSION_SCHEMA_VERSION, id: randomUUID(), ownerHash: hash(token), expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(), flags: Object.fromEntries(aquaScenario.redStages.map(stage => [stage.id, `AQUA{${stage.id}_${randomBytes(24).toString("hex")}}`])), completedStages: [], stage5Verified: false, terminal: initialTerminal(), attempts: {}, blueState: "anomaly_detected", blueEvidenceAccepted: false, reports: { red: null, blue: null }, events: [], ...(mode === "practice" ? { mode } : {}) };
+    const s: StoredSession = { schemaVersion: SESSION_SCHEMA_VERSION, id: randomUUID(), ownerHash: hash(token), expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(), flags: Object.fromEntries(aquaScenario.redStages.map(stage => [stage.id, `FLAG{${stage.id}_${randomBytes(6).toString("hex")}}`])), completedStages: [], stage5Verified: false, terminal: initialTerminal(), attempts: {}, blueState: "anomaly_detected", blueEvidenceAccepted: false, reports: { red: null, blue: null }, events: [], ...(mode === "practice" ? { mode } : {}) };
     record(s, mode === "practice" ? "PRACTICE_SESSION_STARTED" : "SESSION_STARTED");
     db.prepare("INSERT INTO sessions (id, data) VALUES (?, ?)").run(s.id, JSON.stringify(s));
     return { sessionId: s.id, token, session: view(s) };
