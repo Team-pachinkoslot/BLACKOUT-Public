@@ -104,6 +104,12 @@ export async function POST(request: NextRequest) {
           /^(?:FLAG\{S02_[a-f0-9]{12}\}|AQUA\{S02_[a-f0-9]{48}\})$/.test(session.flags.S02)
             ? { S02: session.flags.S02 }
             : {}),
+          ...(Array.isArray(session.completedStages) &&
+          session.completedStages.includes("S02") &&
+          typeof session.flags?.S03 === "string" &&
+          /^(?:FLAG\{S03_[a-f0-9]{12}\}|AQUA\{S03_[a-f0-9]{48}\})$/.test(session.flags.S03)
+            ? { S03: session.flags.S03 }
+            : {}),
         },
       },
       { headers }
